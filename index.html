@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>체중 기록 분석기</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: clinical, calm, a personal lab notebook
+   IDEA: a planning-office ledger that turns daily scale readings into weekly trends
+   PICTURE: daily dots with a weekly-average curve, weight on kg and %-of-start axes
+   COLOUR and TYPE: stone ground, black ink, brick accent, white panels; Schibsted Grotesk + Noto Sans KR
+   LAYOUT: input strip, key figures, charts, ruled tables, weekday pattern */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--ink:light-dark(#141210,#ece8e2);--mut:light-dark(#6a655e,#a39d94);--pan:light-dark(#fff,#211e1b);--rule:light-dark(#d6d1c9,#36322d);--brick:#c8371e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk","Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3.5vw,48px) max(4vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.08;margin:0 0 8px;text-wrap:balance;font-weight:700}
+h2{font-size:20px;margin:0 0 10px;font-weight:700}
+.lead{color:var(--mut);margin:0;max-width:70ch}
+.pan{background:var(--pan);border:1px solid var(--rule);border-radius:10px;padding:18px}
+.grid{display:grid;gap:14px}
+.inp{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+label{font-size:13px;color:var(--mut);display:block;margin-bottom:4px}
+input,select,button{font:inherit;font-size:16px;color:var(--ink)}
+input[type=number],input[type=date],input[type=text]{width:100%;height:44px;padding:0 10px;border:1px solid var(--rule);border-radius:8px;background:var(--bg)}
+button:disabled{opacity:.4;cursor:default}
+button{height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:var(--pan);cursor:pointer;font-weight:500}
+button.ghost{background:transparent;color:var(--ink);border-color:var(--rule)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--brick);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.row>div{flex:1 1 110px}
+.drop{border:1.5px dashed var(--rule);border-radius:10px;padding:16px;text-align:center;color:var(--mut);cursor:pointer}
+.drop.on{border-color:var(--brick);color:var(--ink)}
+.msg{font-size:13px;color:var(--mut);margin-top:8px;min-height:1.2em}
+.kpi{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.k{padding:14px 16px}.k .l{font-size:13px;color:var(--mut)}.k .v{font-size:clamp(24px,3vw,32px);font-weight:700;line-height:1.15;white-space:nowrap}.k .s{font-size:13px;color:var(--mut)}
+.k.alert .v{color:var(--brick)}
+.charts{grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr))}
+.fig{position:relative;height:230px}.fig>canvas{position:absolute;inset:0;width:100%!important;height:100%!important}
+.fig.tall{height:280px}.cap{font-size:13px;color:var(--mut);margin:6px 0 0}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--mut);margin-bottom:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}
+th{font-weight:500;color:var(--mut);font-size:13px}th:first-child,td:first-child{text-align:left}
+tr.prov td{color:var(--mut);font-style:italic}
+.scroll{overflow-x:auto}
+details summary{cursor:pointer;color:var(--mut);font-size:14px}
+@media(max-width:600px){table{font-size:13px}}
+</style>
+</head>
+<body>
+<div class="band">
+  <h1 id="title">체중 기록 분석기</h1>
+  <div class="row" style="justify-content:flex-end;margin:-4px 0 6px"><button class="ghost" id="pdf" type="button" hidden style="flex:0 0 auto">그래프 PDF 저장</button><span class="msg" id="pmsg" style="margin:0;flex:0 1 auto"></span></div>
+  <p class="lead" id="finding">인바디 CSV를 올리거나 측정값을 입력하면 주간 평균(화~월), 4주 구간 속도, 요일 패턴, 목표 도달 예상을 계산합니다.</p>
+  <p class="lead" style="font-size:14px;margin-top:6px">올린 기록은 이 브라우저 안에서만 분석·저장되며 어디로도 전송되지 않습니다.</p>
+</div>
+
+<div class="band" style="padding-top:0">
+  <div class="grid inp">
+    <div class="pan">
+      <h2>인바디 CSV 올리기</h2>
+      <div class="drop" id="drop" tabindex="0">CSV 파일을 끌어 놓거나 눌러서 선택<br><span style="font-size:13px">기존 기록과 날짜·시각 기준으로 합칩니다</span></div>
+      <input type="file" id="file" accept=".csv,text/csv" hidden>
+      <div class="row" style="margin-top:12px;align-items:center">
+        <button type="button" id="run" disabled style="flex:0 0 auto">분석 실행</button>
+        <div class="msg" id="fmsg" style="margin:0;flex:1 1 180px">파일을 고른 뒤 분석 실행을 누르세요</div>
+      </div>
+    </div>
+    <div class="pan">
+      <h2>측정값 직접 입력</h2>
+      <form id="man" class="row">
+        <div><label for="md">날짜</label><input type="date" id="md" required></div>
+        <div><label for="mw">체중 kg</label><input type="number" id="mw" step="0.1" required></div>
+        <div><label for="ms">골격근 kg</label><input type="number" id="ms" step="0.1"></div>
+        <div><label for="mf">체지방 kg</label><input type="number" id="mf" step="0.1"></div>
+        <div><label for="mp">체지방률 %</label><input type="number" id="mp" step="0.1"></div>
+        <div style="flex:0 0 auto"><button type="submit">추가</button></div>
+      </form>
+      <div class="msg" id="mmsg"></div>
+    </div>
+    <div class="pan">
+      <h2>설정</h2>
+      <div class="row">
+        <div><label for="st">분석 시작일</label><input type="date" id="st"></div>
+        <div><label for="tp">목표 체지방률 %</label><input type="number" id="tp" step="0.5"></div>
+        <div><label for="cap">상한 kg</label><input type="number" id="cap" step="0.5"></div>
+        <div><label for="lim">절대선 kg</label><input type="number" id="lim" step="0.5"></div>
+        <div><label for="ht">키 cm</label><input type="number" id="ht" step="0.1"></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label style="display:flex;gap:8px;align-items:center;margin:0;font-size:14px;color:var(--ink)"><input type="checkbox" id="am" style="width:20px;height:20px"> 오전(12시 전) 측정만 사용</label>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="ghost" id="copy" type="button">기록 CSV 복사</button>
+        <button class="ghost" id="reset" type="button">기록 모두 지우기</button>
+      </div>
+      <div class="msg" id="smsg"></div>
+    </div>
+  </div>
+</div>
+
+<div class="band" style="padding-top:0">
+  <div class="grid kpi" id="kpi"></div>
+</div>
+
+<div class="band" style="padding-top:0">
+  <div class="grid charts">
+    <div class="pan">
+      <h2>체중</h2>
+      <div class="legend"><span><i style="background:rgba(42,120,214,.35);border-radius:50%"></i>일별</span><span><i style="background:#2a78d6"></i>주간 평균</span><span><i style="background:#eda100"></i>상한</span><span><i style="background:#c8371e"></i>절대선</span><span>오른쪽 축: 시작 주 평균 대비 %</span></div>
+      <div class="fig tall"><canvas id="cW" role="img" aria-label="일별 체중과 주간 평균 곡선"></canvas></div>
+    </div>
+    <div class="pan">
+      <h2>체지방률</h2>
+      <div class="legend"><span><i style="background:rgba(98,80,214,.35);border-radius:50%"></i>일별</span><span><i style="background:#6250d6"></i>주간 평균</span><span><i style="background:#c8371e"></i>목표</span><span><i style="background:#898781"></i>최근 6주 추세 연장</span></div>
+      <div class="fig tall"><canvas id="cP" role="img" aria-label="일별 체지방률과 주간 평균 곡선, 추세 연장"></canvas></div>
+    </div>
+    <div class="pan">
+      <h2>골격근량</h2>
+      <div class="fig"><canvas id="cS" role="img" aria-label="일별 골격근량과 주간 평균 곡선"></canvas></div>
+    </div>
+    <div class="pan">
+      <h2>체지방량</h2>
+      <div class="fig"><canvas id="cF" role="img" aria-label="일별 체지방량과 주간 평균 곡선"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<div class="band" style="padding-top:0">
+  <div class="grid charts">
+    <div class="pan">
+      <h2>주간 변화와 4주 구간 평균</h2>
+      <div class="legend"><span><i style="background:#9cc3ee"></i>체중 전주 대비</span><span><i style="background:#f5b39a"></i>체지방 전주 대비</span><span><i style="background:#0c447c"></i>4주 구간 평균(체중)</span><span>점선 막대: 이번 주 잠정</span></div>
+      <div class="fig tall"><canvas id="cD" role="img" aria-label="주별 체중과 체지방 변화량 막대와 4주 구간 평균"></canvas></div>
+    </div>
+    <div class="pan">
+      <h2>요일 패턴</h2>
+      <div class="legend"><span>그날 체중 − 앞뒤 3일 포함 7일 평균 (kg)</span></div>
+      <div class="fig tall"><canvas id="cY" role="img" aria-label="요일별 체중 편차"></canvas></div>
+      <p class="cap" id="ycap"></p>
+    </div>
+  </div>
+</div>
+
+<div class="band" style="padding-top:0">
+  <div class="grid charts">
+    <div class="pan">
+      <h2>4주 구간별 주당 변화</h2>
+      <div class="scroll"><table id="tB"></table></div>
+      <p class="cap">구간 안의 전주 대비 변화를 평균한 값. 지방 비율 = 체지방 감소 ÷ 체중 감소.</p>
+    </div>
+    <div class="pan">
+      <h2>주간 평균 (화~월)</h2>
+      <div class="scroll" style="max-height:420px;overflow-y:auto"><table id="tW"></table></div>
+    </div>
+  </div>
+</div>
+
+<div class="band" style="padding-top:0;padding-bottom:48px">
+  <details><summary>계산 방법</summary>
+  <p class="cap">주는 화요일부터 월요일까지이고, 가로축에는 그 주의 가운데(금요일)에 주간 평균을 찍습니다. 아직 끝나지 않은 주는 잠정값으로 흐리게 표시합니다. 28% 도달 예상은 최근 42일 일별 체지방률에 직선을 맞춰 연장한 값이라 속도가 줄면 늦어집니다. 기록은 이 브라우저에만 저장되고 서버로 보내지 않습니다. 다른 기기에서는 CSV를 다시 올리세요. 분석 시작일을 비워 두면 첫 기록 날짜부터 분석합니다.</p></details>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+{
+const SEED=[];
+const DEF={st:'',tp:28,cap:null,lim:null,ht:null,am:true};
+const $=id=>document.getElementById(id);
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+let rows=store.get('wa_rows',null)||[];
+let cfg=Object.assign({},DEF,store.get('wa_cfg',{}));
+const charts={};
+const pad=n=>String(n).padStart(2,'0');
+const toDate=ts=>new Date(+ts.slice(0,4),+ts.slice(4,6)-1,+ts.slice(6,8),+ts.slice(8,10)||0,+ts.slice(10,12)||0);
+const dayKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const parseDay=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const addD=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
+const md=d=>(d.getMonth()+1)+'/'+d.getDate();
+const f1=(v,n=1)=>v==null||isNaN(v)?'–':v.toFixed(n);
+const sg=(v,n=2)=>v==null||isNaN(v)?'–':(v>0?'+':'')+v.toFixed(n);
+const mean=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:NaN;
+const DOW=['일','월','화','수','목','금','토'];
+const probe=document.createElement('span');probe.style.display='none';document.body.appendChild(probe);
+const css=n=>{probe.style.color='var('+n+')';return getComputedStyle(probe).color||'#888'};
+const fade=(c,a)=>{const m=String(c).match(/[\d.]+/g);return m&&m.length>=3?`rgba(${m[0]},${m[1]},${m[2]},${a})`:c};
+function minor(ax0,c){
+  const lab=ax0.ticks.callback||(v=>v);
+  ax0.afterBuildTicks=ax=>{const t=ax.ticks;if(t.length<2)return;const step=t[1].value-t[0].value;const lead=Math.round(step/10**Math.floor(Math.log10(step)));const ms=step/(lead===2?4:5);const out=[];for(let v=Math.ceil(ax.min/ms-1e-9)*ms;v<=ax.max+1e-9;v+=ms){out.push({value:+v.toFixed(6),major:Math.abs(v/step-Math.round(v/step))<1e-6})}ax.ticks=out};
+  ax0.ticks=Object.assign({},ax0.ticks,{autoSkip:false,callback:(v,i,ts)=>ts[i]&&ts[i].major?lab(v,i,ts):''});
+  ax0.grid=Object.assign({},ax0.grid,{color:x=>x.tick&&x.tick.major?c.grid:fade(c.grid,.3),tickColor:x=>x.tick&&x.tick.major?c.mut:fade(c.mut,.35),tickLength:5,drawTicks:true});
+  return ax0;
+}
+const rgba=(h,a)=>{const n=parseInt(h.slice(1),16);return `rgba(${n>>16},${(n>>8)&255},${n&255},${a})`};
+
+function fill(){['st','tp','cap','lim','ht'].forEach(k=>$(k).value=cfg[k]==null?'':cfg[k]);$('am').checked=cfg.am;$('md').value=dayKey(new Date())}
+function merge(nr){const m=new Map(rows.map(r=>[r[0],r]));let add=0;nr.forEach(r=>{if(!m.has(r[0]))add++;m.set(r[0],r)});rows=[...m.values()].sort((a,b)=>a[0]<b[0]?-1:1);store.set('wa_rows',rows);return add}
+function parseCSV(t){
+  const L=t.replace(/^﻿/,'').split(/\r?\n/).filter(x=>x.trim());const h=L[0].split(',').map(s=>s.trim());
+  const ix=n=>h.findIndex(x=>x.startsWith(n));const iD=ix('날짜'),iW=ix('체중'),iS=ix('골격근량'),iF=ix('체지방량'),iP=ix('체지방률');
+  if(iD<0||iW<0)throw new Error('날짜·체중 열을 찾지 못했습니다');
+  const num=s=>{const v=parseFloat(s);return isNaN(v)?null:v};
+  return L.slice(1).map(l=>{const c=l.split(',');const ts=(c[iD]||'').replace(/\D/g,'').slice(0,12);return ts.length>=8?[ts.padEnd(12,'0'),num(c[iW]),iS>=0?num(c[iS]):null,iF>=0?num(c[iF]):null,iP>=0?num(c[iP]):null]:null}).filter(r=>r&&r[1]!=null);
+}
+
+function analyse(){
+  if(!rows.length)return null;
+  const st=cfg.st?parseDay(cfg.st):(()=>{const d=toDate(rows[0][0]);return new Date(d.getFullYear(),d.getMonth(),d.getDate())})();
+  let pts=rows.map(r=>({d:toDate(r[0]),w:r[1],s:r[2],f:r[3],p:r[4]!=null?r[4]:(r[3]!=null&&r[1]?r[3]/r[1]*100:null)})).filter(p=>p.d>=st);
+  if(cfg.am)pts=pts.filter(p=>p.d.getHours()<12);
+  if(!pts.length)return null;
+  pts.forEach(p=>{p.x=(p.d-st)/864e5;const back=(p.d.getDay()+6)%7;const sd=new Date(p.d.getFullYear(),p.d.getMonth(),p.d.getDate());p.we=addD(sd,(1-sd.getDay()+7)%7)});
+  const last=pts[pts.length-1].d;const lastDay=new Date(last.getFullYear(),last.getMonth(),last.getDate());
+  const wk=new Map();pts.forEach(p=>{const k=dayKey(p.we);if(!wk.has(k))wk.set(k,[]);wk.get(k).push(p)});
+  const firstWe=pts[0].we,lastWe=pts[pts.length-1].we,weeks=[];
+  for(let we=firstWe,i=0;we<=lastWe;we=addD(we,7),i++){const a=wk.get(dayKey(we))||[];const m=k=>mean(a.map(p=>p[k]).filter(v=>v!=null));const prov=we>lastDay;weeks.push({i,we,n:a.length,prov,w:a.length?m('w'):NaN,s:m('s'),f:m('f'),p:m('p'),x:prov?mean(a.map(p=>p.x)):(addD(we,-3)-st)/864e5})}
+  const W0=weeks[0].w;
+  weeks.forEach((w,i)=>{const q=weeks[i-1];if(i&&q.n&&w.n){w.dw=w.w-q.w;w.df=w.f-q.f;w.ds=w.s-q.s;w.dp=w.p-q.p}});
+  const full=weeks.filter(w=>!w.prov&&w.n);const blocks=[];const cw=weeks.filter(w=>!w.prov);
+  for(let e=cw.length-1;e>=1;e-=4){const i=Math.max(1,e-3);const b=cw.slice(i,e+1);const g=b.filter(w=>w.dw!=null&&!isNaN(w.dw));if(g.length<2)continue;const av=k=>{const v=g.map(w=>w[k]).filter(x=>x!=null&&!isNaN(x));return v.length?mean(v):NaN};const sw=g.reduce((x,w)=>x+w.dw,0),sf=g.reduce((x,w)=>x+(isNaN(w.df)?0:w.df),0);blocks.push({from:b[0],to:b[b.length-1],n:b.length,m:g.length,i0:i,dw:av('dw'),df:av('df'),ds:av('ds'),dp:av('dp'),share:g.every(w=>!isNaN(w.df))&&Math.abs(sw)>=0.5?sf/sw*100:NaN})}
+  blocks.reverse();const off=blocks.length?(blocks[blocks.length-1].i0-1)%4:0;
+  const daily=new Map();pts.forEach(p=>{const k=dayKey(p.d);if(!daily.has(k))daily.set(k,p)});
+  const dl=[...daily.values()];
+  const fit=k=>{const cut=lastDay-41*864e5;const a=dl.filter(p=>p.d>=cut&&p[k]!=null);if(a.length<10)return null;const mx=mean(a.map(p=>p.x)),my=mean(a.map(p=>p[k]));let sxy=0,sxx=0;a.forEach(p=>{sxy+=(p.x-mx)*(p[k]-my);sxx+=(p.x-mx)**2});const b=sxy/sxx;return{b,a:my-b*mx}};
+  const fP=fit('p'),fW=fit('w');
+  const dmap=new Map(dl.map(p=>[dayKey(p.d),p.w]));const dev=[[],[],[],[],[],[],[]];
+  dl.forEach(p=>{const vs=[];for(let j=-3;j<=3;j++){const v=dmap.get(dayKey(addD(p.d,j)));if(v!=null)vs.push(v)}if(vs.length>=5)dev[p.d.getDay()].push(p.w-mean(vs))});
+  return{st,pts,weeks,full,blocks,off,W0,fP,fW,dev,lastDay};
+}
+
+function chartBase(){return{grid:css('--rule'),mut:css('--mut'),ink:css('--ink'),pan:css('--pan')}}
+function mk(id,cfgc){if(charts[id])charts[id].destroy();charts[id]=new Chart($(id),cfgc)}
+function lineChart(id,A,key,col,opts={}){
+  const c=chartBase(),st=A.st,dl=x=>md(addD(st,Math.round(x)));
+  const W=A.weeks.filter(w=>w.n&&!isNaN(w[key]));const n=W.length;const gap=s=>W[s.p1DataIndex]&&W[s.p0DataIndex]&&W[s.p1DataIndex].i-W[s.p0DataIndex].i>4;
+  const ds=[{label:'일별',data:A.pts.filter(p=>p[key]!=null).map(p=>({x:p.x,y:p[key]})),showLine:false,pointRadius:2.4,pointHoverRadius:5,backgroundColor:rgba(col,.32),borderColor:'transparent',order:3},
+   {label:'주간 평균',data:W.map(w=>({x:w.x,y:w[key]})),borderColor:col,backgroundColor:col,borderWidth:2.5,cubicInterpolationMode:'monotone',pointRadius:3.5,pointBackgroundColor:W.map(w=>w.prov?c.pan:col),pointBorderColor:W.map(w=>w.prov?col:c.pan),pointBorderWidth:1.5,order:1,segment:{borderColor:s=>gap(s)?'rgba(0,0,0,0)':undefined,borderDash:s=>gap(s)?undefined:(W[s.p1DataIndex]&&W[s.p1DataIndex].prov?[5,4]:undefined)}}];
+  const xmax=opts.xmax||Math.ceil(A.pts[A.pts.length-1].x)+1;
+  (opts.lines||[]).forEach(([v,cl])=>ds.push({label:'',data:[{x:0,y:v},{x:xmax,y:v}],borderColor:cl,borderDash:[5,4],borderWidth:1.5,pointRadius:0,pointHoverRadius:0,order:0}));
+  if(opts.trend)ds.push({label:'추세',data:opts.trend,borderColor:'#898781',borderDash:[2,3],borderWidth:1.5,pointRadius:0,pointHoverRadius:0,order:2});
+  const vals=A.pts.map(p=>p[key]).filter(v=>v!=null).concat((opts.lines||[]).map(l=>l[0]));const lo=Math.min(...vals),hi=Math.max(...vals),pd=(hi-lo)*.08||.5;
+  const mons=[];for(let w=A.weeks[0].we;(w-st)/864e5<=xmax;w=addD(w,7))mons.push((w-st)/864e5+0.5);
+  const every=Math.max(1,Math.ceil(mons.length/7/4))*(mons.length>28?4:1);
+  const scales={x:{type:'linear',min:0,max:xmax,grid:{display:true,color:c.grid,lineWidth:(ctx)=>(ctx.index-A.off+400)%4===0?1.2:(mons.length>40?0:0.6)},afterBuildTicks:ax=>{ax.ticks=mons.map(v=>({value:v}))},ticks:{color:c.mut,font:{size:11},autoSkip:false,maxRotation:0,callback:(v,i)=>i%every===0?dl(v-0.5):''}},y:minor({min:Math.floor((lo-pd)*2)/2,max:Math.ceil((hi+pd)*2)/2,grid:{color:c.grid},ticks:{color:c.mut,font:{size:11},maxTicksLimit:6}},c)};
+  if(opts.pctAxis){scales.y2={position:'right',min:scales.y.min/A.W0*100,max:scales.y.max/A.W0*100,grid:{display:false},ticks:{color:c.mut,font:{size:11},maxTicksLimit:6,callback:v=>v.toFixed(0)+'%'}}}
+  mk(id,{type:'line',data:{datasets:ds},options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'nearest',intersect:true},plugins:{legend:{display:false},tooltip:{filter:i=>i.datasetIndex<2,callbacks:{title:it=>{const i=it[0];if(i.datasetIndex===1){const w=W[i.dataIndex];return(w.prov?'이번 주 잠정 ':md(addD(w.we,-6))+'~')+md(w.we)+' 평균'}return dl(i.parsed.x)},label:i=>' '+i.parsed.y.toFixed(key==='p'?1:2)+(key==='p'?'%':'kg')+(opts.pctAxis?' ('+(i.parsed.y/A.W0*100).toFixed(1)+'%)':'')}}},scales}});
+}
+
+function render(){
+  const A=analyse();
+  if(!A){Object.values(charts).forEach(c=>c.destroy());for(const k in charts)delete charts[k];['tB','tW'].forEach(id=>$(id).innerHTML='');$('ycap').textContent='';$('kpi').innerHTML='<div class="pan">'+(rows.length?'분석 시작일 이후 기록이 없습니다.':'아직 기록이 없습니다. 인바디 CSV를 올리거나 측정값을 직접 입력하세요.')+'</div>';return}
+  const c=chartBase(),wk=A.weeks,dw=wk.filter(w=>w.n),lw=dw[dw.length-1],lf=A.full[A.full.length-1],lb=A.blocks[A.blocks.length-1];
+  let eta='–',etaS='추세 계산에 42일 중 10일 이상 필요';
+  if(A.fP){const cur=A.fP.a+A.fP.b*(A.lastDay-A.st)/864e5;if(cur<=cfg.tp){eta='도달';etaS='추세값 '+f1(cur)+'%'}else if(A.fP.b<0){const dx=(cfg.tp-A.fP.a)/A.fP.b;const d=addD(A.st,Math.round(dx));eta=(d.getFullYear()!==new Date().getFullYear()?d.getFullYear()+'.':'')+md(d);etaS='최근 6주 직선 연장, 주당 '+sg(A.fP.b*7)+'%p'}else{etaS='최근 6주 추세가 내려가지 않음'}}
+  const capOver=cfg.cap!=null&&lf&&lf.w>cfg.cap,bmi=cfg.ht?lw.w/((cfg.ht/100)**2):NaN;
+  const K=[
+    ['이번 주 평균 체중',f1(lw.w)+'kg',(lw.prov?'잠정 '+lw.n+'일 · ':'')+'시작 대비 '+f1(lw.w/A.W0*100)+'%'+(isNaN(bmi)?'':' · BMI '+f1(bmi))],
+    ['체지방률',f1(lw.p)+'%','목표 '+cfg.tp+'%까지 '+f1(lw.p-cfg.tp)+'%p'],
+    ['골격근량',f1(lw.s)+'kg',(()=>{const f=dw.find(w=>!isNaN(w.s));return f?'첫 기록 주 '+f1(f.s)+'kg ('+sg(lw.s-f.s,1)+')':'기록 없음'})()],
+    ['최근 4주 구간 속도',lb?sg(lb.dw)+'kg/주':'–',lb?'체지방 '+sg(lb.df)+'kg/주'+(isNaN(lb.share)?'':' · 지방 '+f1(lb.share,0)+'%'):''],
+    [cfg.tp+'% 도달 예상',eta,etaS],
+    cfg.cap!=null?['상한 '+cfg.cap+'kg',lf?(capOver?'초과':'아래'):'–',lf?'지난주 평균 '+f1(lf.w)+'kg'+(cfg.lim!=null?' · 절대선 '+cfg.lim+'kg':''):'',capOver]:['체중 상한','설정 안 함','설정에서 상한 kg을 넣으면 표시됩니다']
+  ];
+  $('kpi').innerHTML=K.map(k=>`<div class="pan k${k[3]?' alert':''}"><div class="l">${k[0]}</div><div class="v">${k[1]}</div><div class="s">${k[2]}</div></div>`).join('');
+  {const d=lw.w-A.W0,fp=dw.find(w=>!isNaN(w.p));$('finding').textContent=`${A.st.getFullYear()}.${md(A.st)} 이후 체중 ${f1(Math.abs(d))}kg ${d<=0?'감소':'증가'}(시작 주 대비 ${f1(lw.w/A.W0*100)}%)`+(fp?`, 체지방률 ${f1(fp.p)}% → ${f1(lw.p)}%`:'')+(lb?`. 최근 4주 구간은 주당 ${sg(lb.dw)}kg.`:'.')}
+  const xmaxP=A.fP&&A.fP.b<0?Math.min(Math.max((cfg.tp-A.fP.a)/A.fP.b+7,0),A.pts[A.pts.length-1].x+180):undefined;
+  lineChart('cW',A,'w','#2a78d6',{lines:[[cfg.cap,'#eda100'],[cfg.lim,'#c8371e']].filter(l=>l[0]!=null&&!isNaN(l[0])),pctAxis:true});
+  const x0=(A.lastDay-A.st)/864e5-41;
+  lineChart('cP',A,'p','#6250d6',{lines:[[cfg.tp,'#c8371e']],xmax:xmaxP?Math.ceil(Math.max(xmaxP,A.pts[A.pts.length-1].x+1)):undefined,trend:A.fP?[{x:x0,y:A.fP.a+A.fP.b*x0},{x:xmaxP||A.pts[A.pts.length-1].x,y:A.fP.a+A.fP.b*(xmaxP||A.pts[A.pts.length-1].x)}]:null});
+  lineChart('cS',A,'s','#1baf7a');lineChart('cF',A,'f','#eb6834');
+  const D=wk.slice(1),blk={id:'blk',afterDatasetsDraw(ch){const {ctx,chartArea:a,scales:{x,y}}=ch;ctx.save();A.blocks.forEach(b=>{const i0=b.i0-1,i1=i0+b.n-1;if(isNaN(b.dw))return;const x1=x.getPixelForValue(i0)-x.width/D.length/2+3,x2=x.getPixelForValue(i1)+x.width/D.length/2-3,yy=y.getPixelForValue(b.dw);ctx.strokeStyle=css('--ink');ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(x1,yy);ctx.lineTo(x2,yy);ctx.stroke();ctx.fillStyle=c.mut;ctx.font='500 11px sans-serif';ctx.textAlign='center';ctx.fillText(b.dw.toFixed(2),(x1+x2)/2,Math.min(yy+13,a.bottom-2))});ctx.restore()}};
+  mk('cD',{type:'bar',data:{labels:D.map(w=>(D.length>40?(w.we.getFullYear()%100)+'.':'')+md(w.we)+(w.prov?'*':'')),datasets:[
+    {label:'체중',data:D.map(w=>w.dw),backgroundColor:D.map(w=>w.prov?rgba('#2a78d6',.15):rgba('#2a78d6',.45)),borderColor:D.map(w=>w.prov?'#2a78d6':'transparent'),borderWidth:1.2,borderRadius:3,maxBarThickness:16},
+    {label:'체지방',data:D.map(w=>w.df),backgroundColor:D.map(w=>w.prov?rgba('#eb6834',.15):rgba('#eb6834',.45)),borderColor:D.map(w=>w.prov?'#eb6834':'transparent'),borderWidth:1.2,borderRadius:3,maxBarThickness:16}]},
+    plugins:[blk],options:{responsive:true,maintainAspectRatio:false,animation:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:i=>' '+i.dataset.label+' '+sg(i.parsed.y)+'kg'}}},scales:{x:{grid:{display:true,color:c.grid,offset:true,lineWidth:(ctx)=>(ctx.index-A.off+400)%4===0?1.2:(D.length>40?0:0.6)},ticks:{color:c.mut,font:{size:11},autoSkip:true,maxRotation:45}},y:minor({grid:{color:c.grid},ticks:{color:c.mut,font:{size:11},maxTicksLimit:7}},c)}}});
+  const order=[1,2,3,4,5,6,0],ym=order.map(k=>mean(A.dev[k])),ye=order.map(k=>{const a=A.dev[k];if(a.length<2)return 0;const m=mean(a);return Math.sqrt(a.reduce((s,v)=>s+(v-m)**2,0)/(a.length-1))/Math.sqrt(a.length)});
+  const err={id:'err',afterDatasetsDraw(ch){const {ctx,scales:{y}}=ch;ctx.save();ctx.strokeStyle=c.ink;ctx.lineWidth=1.2;ch.getDatasetMeta(0).data.forEach((b,i)=>{if(isNaN(ym[i]))return;const y1=y.getPixelForValue(ym[i]-ye[i]),y2=y.getPixelForValue(ym[i]+ye[i]);ctx.beginPath();ctx.moveTo(b.x,y1);ctx.lineTo(b.x,y2);ctx.moveTo(b.x-3,y1);ctx.lineTo(b.x+3,y1);ctx.moveTo(b.x-3,y2);ctx.lineTo(b.x+3,y2);ctx.stroke()});ctx.restore()}};
+  mk('cY',{type:'bar',data:{labels:order.map(k=>DOW[k]),datasets:[{data:ym,backgroundColor:ym.map(v=>v>=0?rgba('#c8371e',.7):rgba('#2a78d6',.7)),borderRadius:3,maxBarThickness:30}]},plugins:[err],options:{responsive:true,maintainAspectRatio:false,animation:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:i=>' '+sg(i.parsed.y)+'kg (±'+ye[i.dataIndex].toFixed(2)+', '+A.dev[order[i.dataIndex]].length+'회)'}}},scales:{x:{grid:{display:false},ticks:{color:c.mut}},y:minor({grid:{color:c.grid},ticks:{color:c.mut,font:{size:11},maxTicksLimit:7,callback:v=>sg(v,1)}},c)}}});
+  const hiK=ym.indexOf(Math.max(...ym.filter(v=>!isNaN(v)))),loK=ym.indexOf(Math.min(...ym.filter(v=>!isNaN(v))));
+  $('ycap').textContent=`가장 무거운 아침 ${DOW[order[hiK]]}요일(${sg(ym[hiK])}kg), 가장 가벼운 아침 ${DOW[order[loK]]}요일(${sg(ym[loK])}kg). 하루 값은 같은 요일끼리 비교하세요.`;
+  $('tB').innerHTML='<tr><th>구간</th><th>체중</th><th>체지방</th><th>골격근</th><th>체지방률</th><th>지방 비율</th></tr>'+A.blocks.map((b,i)=>`<tr><td>${b.i0}~${b.i0+b.n-1}주 <span style="color:var(--mut);font-size:12px">${md(addD(b.from.we,-6))}~${md(b.to.we)}${b.m<b.n?' ('+b.m+'주분)':''}</span></td><td>${sg(b.dw)}</td><td>${sg(b.df)}</td><td>${sg(b.ds)}</td><td>${sg(b.dp)}</td><td>${isNaN(b.share)?'–':f1(b.share,0)+'%'}</td></tr>`).join('');
+  $('tW').innerHTML='<tr><th>~월요일</th><th>체중</th><th>시작 대비</th><th>체지방</th><th>골격근</th><th>체지방률</th><th>전주 대비</th></tr>'+dw.slice().reverse().map(w=>`<tr class="${w.prov?'prov':''}"><td>${(dw.length>40?(w.we.getFullYear()%100)+'.':'')+md(w.we)}${w.prov?' (잠정 '+w.n+'일)':''}</td><td>${f1(w.w)}</td><td>${f1(w.w/A.W0*100)}%</td><td>${f1(w.f)}</td><td>${f1(w.s)}</td><td>${f1(w.p)}%</td><td>${sg(w.dw)}</td></tr>`).join('');
+}
+
+const drop=$('drop'),fi=$('file');
+let pending=null;
+const readFile=file=>{const r=new FileReader();r.onload=()=>{try{const nr=parseCSV(r.result);const have=new Set(rows.map(x=>x[0]));const add=nr.filter(x=>!have.has(x[0])).length;pending=nr;$('run').disabled=false;const lastTs=nr.reduce((m,x)=>x[0]>m?x[0]:m,'');$('fmsg').textContent=`${file.name}: ${nr.length}건 (새 기록 ${add}건, 마지막 ${lastTs.slice(4,6)}/${lastTs.slice(6,8)})`;drop.firstChild.textContent=file.name+' 준비됨'}catch(e){pending=null;$('run').disabled=true;$('fmsg').textContent='읽지 못했습니다: '+e.message}};r.readAsText(file,'utf-8')};
+$('run').addEventListener('click',()=>{if(!pending)return;const a=merge(pending);pending=null;$('run').disabled=true;drop.firstChild.textContent='CSV 파일을 끌어 놓거나 눌러서 선택';$('fmsg').textContent=`분석 완료: 새 기록 ${a}건 추가 (전체 ${rows.length}건)`;render();$('kpi').scrollIntoView({behavior:'smooth',block:'start'})});
+drop.addEventListener('click',()=>fi.click());drop.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fi.click()}});
+fi.addEventListener('change',()=>{if(fi.files[0])readFile(fi.files[0]);fi.value=''});
+['dragenter','dragover'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.add('on')}));
+['dragleave','drop'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.remove('on')}));
+drop.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)readFile(f)});
+$('man').addEventListener('submit',e=>{e.preventDefault();const d=$('md').value,w=parseFloat($('mw').value);if(!d||isNaN(w)){$('mmsg').textContent='날짜와 체중을 입력하세요';return}
+  const n=id=>{const v=parseFloat($(id).value);return isNaN(v)?null:v};let f=n('mf'),p=n('mp');if(p==null&&f!=null)p=f/w*100;if(f==null&&p!=null)f=w*p/100;
+  const ts=d.replace(/-/g,'')+'0700';merge([[ts,w,n('ms'),f,p]]);$('mmsg').textContent=`${d} 아침 기록 저장 (같은 날 07:00 기록은 덮어씀)`;['mw','ms','mf','mp'].forEach(id=>$(id).value='');render()});
+['st','tp','cap','lim','ht'].forEach(k=>$(k).addEventListener('change',()=>{const v=$(k).value;cfg[k]=v===''?(k==='st'?'':(k==='tp'?28:null)):(k==='st'?v:parseFloat(v));store.set('wa_cfg',cfg);render()}));
+$('am').addEventListener('change',()=>{cfg.am=$('am').checked;store.set('wa_cfg',cfg);render()});
+$('copy').addEventListener('click',async()=>{const t='날짜,체중(kg),골격근량(kg),체지방량(kg),체지방률(%)\n'+rows.map(r=>r[0]+'00,'+r.slice(1).map(v=>v==null?'-':v).join(',')).join('\n');try{await navigator.clipboard.writeText(t);$('smsg').textContent=`${rows.length}건을 CSV 형식으로 복사했습니다`}catch(e){$('smsg').textContent='복사가 막혀 있습니다'}});
+let armed=false;$('reset').addEventListener('click',()=>{if(!armed){armed=true;$('smsg').textContent='한 번 더 누르면 이 브라우저에 저장된 기록이 모두 지워집니다';setTimeout(()=>{armed=false},4000);return}rows=[];store.set('wa_rows',rows);armed=false;$('smsg').textContent='이 브라우저에 저장된 기록을 모두 지웠습니다';render()});
+const mq=matchMedia('(prefers-color-scheme: dark)');mq.addEventListener&&mq.addEventListener('change',render);
+new MutationObserver(render).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+let dl=null;
+(async()=>{try{if(window.claude&&claude.use){dl=await claude.use('downloads');if(dl)$('pdf').hidden=false}else{$('pdf').hidden=false}}catch(e){$('pdf').hidden=false}})();
+const FONT='"Noto Sans KR","Schibsted Grotesk",sans-serif';
+function wrapLines(ctx,txt,maxW){const out=[];let line='';for(const ch of txt){if(ctx.measureText(line+ch).width>maxW&&line){out.push(line);line=ch}else line+=ch}if(line)out.push(line);return out}
+function panelImage(cv){
+  const pan=cv.closest('.pan'),s=cv.width/cv.clientWidth||2,W=cv.width,pad=16*s;
+  const title=pan.querySelector('h2').textContent;
+  const items=[...pan.querySelectorAll('.legend span')].map(sp=>{const i=sp.querySelector('i');return{c:i?getComputedStyle(i).backgroundColor:null,t:sp.textContent.trim()}});
+  const capEl=pan.querySelector('.cap'),cap=capEl?capEl.textContent.trim():'';
+  const m=document.createElement('canvas').getContext('2d');m.font=`400 ${12*s}px ${FONT}`;
+  const rows=[[]];let x=pad;items.forEach(it=>{const w=(it.c?14*s:0)+m.measureText(it.t).width+16*s;if(x+w>W-pad&&rows[rows.length-1].length){rows.push([]);x=pad}rows[rows.length-1].push(it);x+=w});
+  const capLines=cap?wrapLines(m,cap,W-2*pad):[];
+  const legH=items.length?rows.length*20*s:0,top=pad+26*s+legH+6*s;
+  const c=document.createElement('canvas');c.width=W+0;c.height=top+cv.height+(capLines.length*18*s)+pad;
+  const g=c.getContext('2d');g.fillStyle='#ffffff';g.fillRect(0,0,c.width,c.height);
+  g.fillStyle='#141210';g.font=`700 ${17*s}px ${FONT}`;g.textBaseline='alphabetic';g.fillText(title,pad,pad+18*s);
+  g.font=`400 ${12*s}px ${FONT}`;rows.forEach((r,ri)=>{let xx=pad;const yy=pad+26*s+ri*20*s+12*s;r.forEach(it=>{if(it.c){g.fillStyle=it.c;g.fillRect(xx,yy-10*s,10*s,10*s);xx+=14*s}g.fillStyle='#6a655e';g.fillText(it.t,xx,yy);xx+=g.measureText(it.t).width+16*s})});
+  g.drawImage(cv,0,top);
+  g.fillStyle='#6a655e';capLines.forEach((l,i)=>g.fillText(l,pad,top+cv.height+(i+1)*18*s-4*s));
+  return{url:c.toDataURL('image/png'),w:c.width,h:c.height};
+}
+function headerImage(){
+  const s=2,W=1100*s,pad=10*s,c=document.createElement('canvas'),g=c.getContext('2d');g.font=`400 ${14*s}px ${FONT}`;
+  const fl=wrapLines(g,$('finding').textContent,W-2*pad);c.width=W;c.height=(pad+34*s+fl.length*22*s+pad);
+  g.fillStyle='#ffffff';g.fillRect(0,0,W,c.height);g.fillStyle='#141210';g.font=`700 ${26*s}px ${FONT}`;g.fillText('체중 기록 분석',pad,pad+26*s);
+  g.font=`400 ${13*s}px ${FONT}`;g.fillStyle='#6a655e';const now=new Date();g.textAlign='right';g.fillText(`작성 ${now.getFullYear()}.${md(now)} · 주는 화~월`,W-pad,pad+26*s);g.textAlign='left';
+  g.font=`400 ${14*s}px ${FONT}`;g.fillStyle='#141210';fl.forEach((l,i)=>g.fillText(l,pad,pad+34*s+(i+1)*22*s-6*s));
+  return{url:c.toDataURL('image/png'),w:c.width,h:c.height};
+}
+$('pdf').addEventListener('click',async()=>{
+  const btn=$('pdf');if(!window.jspdf){$('pmsg').textContent='PDF 도구를 불러오지 못했습니다';return}
+  btn.disabled=true;$('pmsg').textContent='그래프를 그리는 중…';
+  const root=document.documentElement,prevT=root.getAttribute('data-theme'),prevD=Chart.defaults.devicePixelRatio;
+  try{
+    Chart.defaults.devicePixelRatio=2;root.setAttribute('data-theme','light');render();
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4',compress:true});const M=12,CW=186,PH=297;let y=M;
+    const put=im=>{const h=im.h/im.w*CW;if(y+h>PH-M&&y>M){doc.addPage();y=M}doc.addImage(im.url,'PNG',M,y,CW,h,undefined,'FAST');y+=h+5};
+    put(headerImage());['cW','cP','cS','cF','cD','cY'].forEach(id=>put(panelImage($(id))));
+    const blob=doc.output('blob');$('pmsg').textContent='저장 확인을 기다리는 중…';
+    const fname=`체중분석_${dayKey(new Date())}.pdf`;if(dl)await dl.save({filename:fname,data:blob});else doc.save(fname);
+    $('pmsg').textContent='PDF를 저장했습니다';
+  }catch(e){const code=e&&e.code;$('pmsg').textContent=code==='declined'?'저장을 취소했습니다':code==='rate_limited'?'잠시 뒤 다시 눌러 주세요':code==='host_unavailable'?'이 앱에서는 저장할 수 없습니다. 브라우저나 컴퓨터에서 열어 주세요':'PDF를 만들지 못했습니다'+(code?' ('+code+')':'');if(['unavailable','not_granted','capability_disabled','capability_removed','host_unavailable'].includes(code))btn.hidden=true}
+  finally{Chart.defaults.devicePixelRatio=prevD;if(prevT==null)root.removeAttribute('data-theme');else root.setAttribute('data-theme',prevT);render();btn.disabled=false}
+});
+fill();
+if(window.Chart)render();else window.addEventListener('load',render);
+}
+</script>
+</body>
+</html>
