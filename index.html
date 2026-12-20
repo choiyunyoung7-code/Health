@@ -64,6 +64,7 @@ details summary{cursor:pointer;color:var(--mut);font-size:14px}
   <div class="grid inp">
     <div class="pan">
       <h2>인바디 CSV 올리기</h2>
+      <div class="row" style="align-items:center;margin-bottom:10px"><button class="ghost" id="reset" type="button" style="flex:0 0 auto">기록 모두 지우기</button><div class="msg" id="rmsg" style="margin:0;flex:1 1 180px">새로 시작하려면 먼저 지운 뒤 올리세요</div></div>
       <div class="drop" id="drop" tabindex="0">CSV 파일을 끌어 놓거나 눌러서 선택<br><span style="font-size:13px">기존 기록과 날짜·시각 기준으로 합칩니다</span></div>
       <input type="file" id="file" accept=".csv,text/csv" hidden>
       <div class="row" style="margin-top:12px;align-items:center">
@@ -97,7 +98,6 @@ details summary{cursor:pointer;color:var(--mut);font-size:14px}
       </div>
       <div class="row" style="margin-top:10px">
         <button class="ghost" id="copy" type="button">기록 CSV 복사</button>
-        <button class="ghost" id="reset" type="button">기록 모두 지우기</button>
       </div>
       <div class="msg" id="smsg"></div>
     </div>
@@ -303,7 +303,7 @@ $('man').addEventListener('submit',e=>{e.preventDefault();const d=$('md').value,
 ['st','tp','cap','lim','ht'].forEach(k=>$(k).addEventListener('change',()=>{const v=$(k).value;cfg[k]=v===''?(k==='st'?'':(k==='tp'?28:null)):(k==='st'?v:parseFloat(v));store.set('wa_cfg',cfg);render()}));
 $('am').addEventListener('change',()=>{cfg.am=$('am').checked;store.set('wa_cfg',cfg);render()});
 $('copy').addEventListener('click',async()=>{const t='날짜,체중(kg),골격근량(kg),체지방량(kg),체지방률(%)\n'+rows.map(r=>r[0]+'00,'+r.slice(1).map(v=>v==null?'-':v).join(',')).join('\n');try{await navigator.clipboard.writeText(t);$('smsg').textContent=`${rows.length}건을 CSV 형식으로 복사했습니다`}catch(e){$('smsg').textContent='복사가 막혀 있습니다'}});
-let armed=false;$('reset').addEventListener('click',()=>{if(!armed){armed=true;$('smsg').textContent='한 번 더 누르면 이 브라우저에 저장된 기록이 모두 지워집니다';setTimeout(()=>{armed=false},4000);return}rows=[];store.set('wa_rows',rows);armed=false;$('smsg').textContent='이 브라우저에 저장된 기록을 모두 지웠습니다';render()});
+let armed=false;$('reset').addEventListener('click',()=>{if(!armed){armed=true;$('rmsg').textContent='한 번 더 누르면 이 브라우저에 저장된 기록이 모두 지워집니다';setTimeout(()=>{armed=false},4000);return}rows=[];store.set('wa_rows',rows);armed=false;$('rmsg').textContent='이 브라우저에 저장된 기록을 모두 지웠습니다';render()});
 const mq=matchMedia('(prefers-color-scheme: dark)');mq.addEventListener&&mq.addEventListener('change',render);
 new MutationObserver(render).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 let dl=null;
@@ -327,6 +327,20 @@ function panelImage(cv){
   g.fillStyle='#6a655e';capLines.forEach((l,i)=>g.fillText(l,pad,top+cv.height+(i+1)*18*s-4*s));
   return{url:c.toDataURL('image/png'),w:c.width,h:c.height};
 }
+function tableImage(tb,title,cap){
+  const s=2,W=1100*s,pad=10*s,rh=26*s,c=document.createElement('canvas'),g=c.getContext('2d');
+  const rows=[...tb.rows].map(r=>[...r.cells].map(x=>x.textContent.replace(/\s+/g,' ').trim()));if(!rows.length)return null;
+  const nc=rows[0].length,first=Math.round((W-2*pad)*0.34),rest=(W-2*pad-first)/(nc-1);
+  g.font=`400 ${12*s}px ${FONT}`;const cl=cap?wrapLines(g,cap,W-2*pad):[];
+  c.width=W;c.height=pad+30*s+rows.length*rh+8*s+cl.length*18*s+pad;g.fillStyle='#ffffff';g.fillRect(0,0,W,c.height);
+  g.fillStyle='#141210';g.font=`700 ${16*s}px ${FONT}`;g.fillText(title,pad,pad+18*s);
+  let y=pad+30*s;rows.forEach((r,i)=>{if(i===0){g.fillStyle='#f1eee9';g.fillRect(pad,y,W-2*pad,rh)}
+    g.font=`${i===0?700:400} ${13*s}px ${FONT}`;r.forEach((t,j)=>{const x=j===0?pad+6*s:pad+first+rest*(j+1)-6*s;g.textAlign=j===0?'left':'right';
+      g.fillStyle=i===0?'#141210':(j===0?'#141210':(t.startsWith('+')?'#c8371e':t.startsWith('-')?'#2a78d6':'#141210'));g.fillText(t,x,y+rh/2+4.5*s)});
+    g.textAlign='left';g.strokeStyle='#ddd8d0';g.lineWidth=1*s;g.beginPath();g.moveTo(pad,y+rh);g.lineTo(W-pad,y+rh);g.stroke();y+=rh});
+  g.font=`400 ${12*s}px ${FONT}`;g.fillStyle='#6a655e';cl.forEach((l,i)=>g.fillText(l,pad,y+8*s+(i+1)*18*s-5*s));
+  return{url:c.toDataURL('image/png'),w:c.width,h:c.height};
+}
 function headerImage(){
   const s=2,W=1100*s,pad=10*s,c=document.createElement('canvas'),g=c.getContext('2d');g.font=`400 ${14*s}px ${FONT}`;
   const fl=wrapLines(g,$('finding').textContent,W-2*pad);c.width=W;c.height=(pad+34*s+fl.length*22*s+pad);
@@ -344,7 +358,9 @@ $('pdf').addEventListener('click',async()=>{
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
     const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4',compress:true});const M=12,CW=186,PH=297;let y=M;
     const put=im=>{const h=im.h/im.w*CW;if(y+h>PH-M&&y>M){doc.addPage();y=M}doc.addImage(im.url,'PNG',M,y,CW,h,undefined,'FAST');y+=h+5};
-    put(headerImage());['cW','cP','cS','cF','cD','cY'].forEach(id=>put(panelImage($(id))));
+    put(headerImage());['cW','cP','cS','cF','cD'].forEach(id=>put(panelImage($(id))));
+    const tbi=tableImage($('tB'),'4주 구간별 주당 변화 (kg/주)',$('tB').closest('.pan').querySelector('.cap')?.textContent);if(tbi)put(tbi);
+    put(panelImage($('cY')));
     const blob=doc.output('blob');$('pmsg').textContent='저장 확인을 기다리는 중…';
     const fname=`체중분석_${dayKey(new Date())}.pdf`;if(dl)await dl.save({filename:fname,data:blob});else doc.save(fname);
     $('pmsg').textContent='PDF를 저장했습니다';
